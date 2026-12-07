@@ -7,6 +7,7 @@ tích hợp help cố định và xử lý cuộn mượt mà không bị cắt 
 from dataclasses import asdict, replace
 import tkinter as tk
 from tkinter import ttk
+from typing import Any
 
 from ..domain.models import EHOConfig, GAConfig
 from .theme import COLORS, FONT_BODY, FONT_CODE, FONT_HEADING, FONT_SMALL, FONT_SUBHEADING
@@ -286,14 +287,24 @@ class ConfigForm(ttk.Frame):
                 widget["state"] = "normal" if enabled else "disabled"
 
 
+EHO_VARIANT_LABELS: dict[str, str] = {
+    "random_key": "Random-Key (Eq. 12.1–12.4)",
+    "discrete": "D-EHO rời rạc (Guided-Swap)",
+}
+EHO_LABEL_TO_VARIANT: dict[str, str] = {label: key for key, label in EHO_VARIANT_LABELS.items()}
+
+
 class EHOConfigForm(ttk.Frame):
     """Form cấu hình tham số Elephant Herding Optimization (EHO)."""
 
-    def __init__(self, master: tk.Misc) -> None:
+    def __init__(self, master: tk.Misc, on_change: Any = None) -> None:
         super().__init__(master, padding=(10, 10, 10, 10), style="Surface.TFrame")
         defaults = asdict(EHOConfig())
-        self.variables: dict[str, tk.StringVar] = {}
+        self.on_change = on_change
+        self.variables: dict[str, tk.StringVar | tk.BooleanVar] = {}
         self.widgets: list[ttk.Widget | tk.Widget] = []
+        self.bound_widgets: list[ttk.Widget] = []
+        self._enabled = True
 
         ttk.Label(
             self,
@@ -303,18 +314,40 @@ class EHOConfigForm(ttk.Frame):
             foreground=COLORS.primary,
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
 
+        # Biến thể EHO (Random-Key theo sách vs D-EHO rời rạc)
+        ttk.Label(
+            self,
+            text="Biến thể EHO",
+            style="Card.TLabel",
+            font=FONT_BODY,
+        ).grid(row=1, column=0, sticky="w", padx=(0, 8), pady=4)
+        variant_var = tk.StringVar(value=EHO_VARIANT_LABELS[defaults["variant"]])
+        self.variables["variant"] = variant_var
+        self.variant_box = ttk.Combobox(
+            self,
+            textvariable=variant_var,
+            values=tuple(EHO_VARIANT_LABELS.values()),
+            state="readonly",
+            width=22,
+        )
+        self.variant_box.grid(row=1, column=1, sticky="ew", pady=3)
+        self.variant_box.bind("<<ComboboxSelected>>", lambda _event: self._on_variant_selected())
+        self.widgets.append(self.variant_box)
+
         fields = (
             ("clan_count", "Số lượng Clan (đàn con)"),
             ("elephants_per_clan", "Số voi trong mỗi clan"),
             ("alpha", "Hệ số Clan (Alpha α)"),
             ("beta", "Hệ số Matriarch (Beta β)"),
+            ("lower_bound", "Cận dưới (LB)"),
+            ("upper_bound", "Cận trên (UB)"),
             ("separation_count_per_clan", "Số voi tách clan (separation)"),
             ("max_iterations", "Vòng lặp tối đa"),
             ("max_evaluations", "Giới hạn evaluations"),
             ("seed", "Seed ngẫu nhiên"),
         )
 
-        for row, (name, label) in enumerate(fields, start=1):
+        for row, (name, label) in enumerate(fields, start=2):
             lbl = ttk.Label(self, text=label, style="Card.TLabel", font=FONT_BODY)
             lbl.grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
 
@@ -327,6 +360,19 @@ class EHOConfigForm(ttk.Frame):
             entry = ttk.Entry(self, textvariable=var, width=16)
             entry.grid(row=row, column=1, sticky="ew", pady=3)
             self.widgets.append(entry)
+            if name in ("lower_bound", "upper_bound"):
+                self.bound_widgets.append(entry)
+
+        # Tùy chọn elitism: chèn pbest toàn cục trở lại quần thể (mặc định tắt để đúng thuần sách)
+        preserve_var = tk.BooleanVar(value=bool(defaults["preserve_global_best"]))
+        self.variables["preserve_global_best"] = preserve_var
+        preserve_check = ttk.Checkbutton(
+            self,
+            text="Chèn pbest vào quần thể (elitism)",
+            variable=preserve_var,
+        )
+        preserve_check.grid(row=len(fields) + 2, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        self.widgets.append(preserve_check)
 
         self.columnconfigure(1, weight=1)
 
@@ -339,11 +385,14 @@ class EHOConfigForm(ttk.Frame):
             padx=8,
             pady=6,
         )
-        note_card.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        note_card.grid(row=len(fields) + 3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
         note_lbl = tk.Label(
             note_card,
-            text="ℹ Gợi ý: Để trống 'Giới hạn evaluations' = không giới hạn.\nEHO áp dụng mô hình phân cụm clan và toán tử tách voi đực rời rạc.",
+            text=(
+                "ℹ Random-Key (mặc định): EHO thuần sách Eq. 12.1–12.4 trên [-5.12, 5.12], giải mã argsort.\n"
+                "Bỏ chọn elitism để giữ pbest ở biến riêng như sách; D-EHO rời rạc dùng Guided-Swap + Hamming medoid."
+            ),
             font=FONT_SMALL,
             fg=COLORS.text_muted,
             bg=COLORS.surface_variant,
@@ -357,31 +406,64 @@ class EHOConfigForm(ttk.Frame):
             "<Configure>",
             lambda event: note_lbl.configure(wraplength=max(200, event.width - 20)),
         )
+        self._sync_bound_state()
+
+    def variant_key(self) -> str:
+        raw = self.variables["variant"].get().strip()
+        return EHO_LABEL_TO_VARIANT.get(raw, raw)
+
+    def _sync_bound_state(self) -> None:
+        allow_bounds = self._enabled and self.variant_key() == "random_key"
+        state = "normal" if allow_bounds else "disabled"
+        for widget in self.bound_widgets:
+            widget["state"] = state
+
+    def _on_variant_selected(self) -> None:
+        self._sync_bound_state()
+        if self.on_change is not None:
+            self.on_change()
 
     def config(self) -> EHOConfig:
         try:
-            values = {
-                name: (None if not text.strip() and name == "max_evaluations" else text.strip())
-                for name, text in ((key, var.get()) for key, var in self.variables.items())
-            }
             integer_fields = {
                 "clan_count", "elephants_per_clan", "separation_count_per_clan",
                 "max_iterations", "seed", "max_evaluations"
             }
-            parsed = {
-                key: (None if value is None else int(value)) if key in integer_fields else float(value)
-                for key, value in values.items()
-            }
+            parsed: dict[str, Any] = {}
+            for key, var in self.variables.items():
+                if key == "preserve_global_best":
+                    parsed[key] = bool(var.get())
+                    continue
+                text = str(var.get()).strip()
+                if key == "max_evaluations" and not text:
+                    parsed[key] = None
+                elif key == "variant":
+                    parsed[key] = EHO_LABEL_TO_VARIANT.get(text, text)
+                elif key in integer_fields:
+                    parsed[key] = int(text)
+                else:
+                    parsed[key] = float(text)
         except (TypeError, ValueError) as error:
             raise ValueError("Tham số EHO phải là số hợp lệ.") from error
-        parsed["iterations"] = parsed.pop("max_iterations")
+        parsed["iterations"] = parsed["max_iterations"]
         return EHOConfig(**parsed)
 
     def set_config(self, config: EHOConfig) -> None:
         for name, value in self.variables.items():
-            field = "iterations" if name == "max_iterations" else name
-            value.set("" if getattr(config, field) is None else str(getattr(config, field)))
+            if name == "variant":
+                value.set(EHO_VARIANT_LABELS.get(config.variant, config.variant))
+            elif name == "preserve_global_best":
+                value.set(bool(config.preserve_global_best))
+            else:
+                field = "iterations" if name == "max_iterations" else name
+                value.set("" if getattr(config, field) is None else str(getattr(config, field)))
+        self._sync_bound_state()
 
     def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
         for widget in self.widgets:
-            widget["state"] = "normal" if enabled else "disabled"
+            if isinstance(widget, ttk.Combobox):
+                widget["state"] = "readonly" if enabled else "disabled"
+            else:
+                widget["state"] = "normal" if enabled else "disabled"
+        self._sync_bound_state()

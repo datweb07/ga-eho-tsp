@@ -66,10 +66,12 @@ def benchmark(config_path: str | Path) -> dict[str, Any]:
         solve = solve_ga
     else:
         eho_values = {key: value for key, value in spec.items() if key in EHOConfig.__dataclass_fields__}
+        eho_values.update(spec.get("eho", {}))
         if "separation_count_per_clan" in spec:
             eho_values["separation_count_per_clan"] = spec["separation_count_per_clan"]
         config = EHOConfig(**eho_values)
-        configured = [("baseline", config)]
+        variants = spec.get("variants", [{"name": "baseline", "eho": {}}])
+        configured = [(v['name'], replace(config, **v.get('eho', {}))) for v in variants]
         solve = solve_eho
     names = [v[0] for v in configured]
     if not names or any(not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', name) for name in names) or len(set(names)) != len(names):

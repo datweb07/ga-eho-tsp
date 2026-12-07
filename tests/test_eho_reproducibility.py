@@ -35,17 +35,19 @@ def _numeric_history(result: RunResult) -> list[tuple]:
     ]
 
 
+@pytest.mark.parametrize("variant", ["random_key", "discrete"])
 @pytest.mark.parametrize("filename", ["06Cities-1248.txt", "15Cities-1194.txt", "48Cities-33523.txt"])
-def test_same_seed_produces_identical_results_and_history(filename):
+def test_same_seed_produces_identical_results_and_history(filename, variant):
     problem = load_matrix(DATA_DIR / filename)
     config = EHOConfig(
         clan_count=3,
         elephants_per_clan=8,
         iterations=10,
         max_iterations=10,
-        alpha=0.7,
-        beta=0.3,
+        alpha=0.5,
+        beta=0.1,
         separation_count_per_clan=1,
+        variant=variant,
         seed=42,
     )
     first = solve(problem, config)
@@ -111,7 +113,8 @@ def test_different_seeds_produce_distinct_trajectories():
     assert len({tuple(h) for h in histories}) > 1
 
 
-def test_reproducibility_under_partial_iteration_budget():
+@pytest.mark.parametrize("variant", ["random_key", "discrete"])
+def test_reproducibility_under_partial_iteration_budget(variant):
     problem = load_matrix(DATA_DIR / "15Cities-1194.txt")
     config = EHOConfig(
         clan_count=2,
@@ -119,6 +122,7 @@ def test_reproducibility_under_partial_iteration_budget():
         iterations=15,
         max_iterations=15,
         max_evaluations=50,
+        variant=variant,
         seed=77,
     )
     first = solve(problem, config)

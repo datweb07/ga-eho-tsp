@@ -131,15 +131,18 @@ class GAConfig(RunConfigBase):
 
 @dataclass(frozen=True, kw_only=True)
 class EHOConfig(RunConfigBase):
-    """Cấu hình baseline cho EHO rời rạc trên TSP."""
+    """Cấu hình EHO cho TSP: mặc định Random-Key theo sách (Eq. 12.1–12.4), hỗ trợ D-EHO rời rạc."""
     clan_count: int = 4
     elephants_per_clan: int = 20
     iterations: int = 250
-    alpha: float = 0.7
-    beta: float = 0.3
+    alpha: float = 0.5
+    beta: float = 0.1
     separation_count_per_clan: int = 1
+    variant: str = "random_key"
+    lower_bound: float = -5.12
+    upper_bound: float = 5.12
     initialization_method: str = "random"
-    preserve_global_best: bool = True
+    preserve_global_best: bool = False
 
     @property
     def population_size(self) -> int:
@@ -153,10 +156,19 @@ class EHOConfig(RunConfigBase):
         integer("separation_count_per_clan", self.separation_count_per_clan, 0)
         probability("alpha", self.alpha)
         probability("beta", self.beta)
+        if not isinstance(self.variant, str) or self.variant not in {"random_key", "discrete"}:
+            raise ValueError("variant của EHO phải là 'random_key' hoặc 'discrete'.")
+        for name, value in (("lower_bound", self.lower_bound), ("upper_bound", self.upper_bound)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+                raise ValueError(f"{name} phải là số thực hữu hạn.")
+        if self.lower_bound >= self.upper_bound:
+            raise ValueError("lower_bound phải nhỏ hơn upper_bound.")
         if self.separation_count_per_clan >= self.elephants_per_clan:
             raise ValueError("separation_count_per_clan phải nhỏ hơn kích thước clan.")
-        if self.initialization_method != "random" or self.preserve_global_best is not True:
-            raise ValueError("Baseline EHO dùng random và preserve_global_best=True.")
+        if self.initialization_method != "random":
+            raise ValueError("EHO chỉ hỗ trợ initialization_method='random'.")
+        if type(self.preserve_global_best) is not bool:
+            raise ValueError("preserve_global_best phải là bool.")
         if self.max_evaluations is not None and self.max_evaluations < self.population_size:
             raise ValueError("max_evaluations phải đủ khởi tạo EHO.")
 

@@ -34,9 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--time-limit-seconds", type=float)
     run.add_argument("--clan-count", type=int, default=4)
     run.add_argument("--elephants-per-clan", type=int, default=20)
-    run.add_argument("--alpha", type=float, default=0.7)
-    run.add_argument("--beta", type=float, default=0.3)
+    run.add_argument("--alpha", type=float, default=0.5)
+    run.add_argument("--beta", type=float, default=0.1)
     run.add_argument("--separation-count", type=int, default=1)
+    run.add_argument("--eho-variant", choices=("random_key", "discrete"), default="random_key")
+    run.add_argument("--lower-bound", type=float, default=-5.12)
+    run.add_argument("--upper-bound", type=float, default=5.12)
+    run.add_argument("--preserve-global-best", action="store_true", default=False)
     run.add_argument("--crossover-rate", type=float, default=0.9)
     run.add_argument("--mutation-rate", type=float, default=0.15)
     run.add_argument("--selection-method", default="tournament")
@@ -70,12 +74,15 @@ def main(argv: list[str] | None = None) -> int:
                 iterations=args.max_iterations, max_evaluations=args.max_evaluations,
                 time_limit_seconds=args.time_limit_seconds, record_history_every=args.record_history_every,
                 clan_count=args.clan_count, elephants_per_clan=args.elephants_per_clan,
-                alpha=args.alpha, beta=args.beta, separation_count_per_clan=args.separation_count)
+                alpha=args.alpha, beta=args.beta, separation_count_per_clan=args.separation_count,
+                variant=args.eho_variant, lower_bound=args.lower_bound, upper_bound=args.upper_bound,
+                preserve_global_best=args.preserve_global_best)
             result = solve_eho(problem, config)
         else:
             values = vars(args).copy()
             for key in ("command", "dataset", "algorithm", "json_path", "clan_count", "elephants_per_clan",
-                        "alpha", "beta", "separation_count"):
+                        "alpha", "beta", "separation_count", "eho_variant", "lower_bound", "upper_bound",
+                        "preserve_global_best"):
                 values.pop(key, None)
             config = GAConfig(**values)
             result = solve_ga(problem, config)

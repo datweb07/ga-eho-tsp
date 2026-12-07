@@ -88,15 +88,25 @@ def test_ga_config_validation(kwargs):
 
 
 @pytest.mark.parametrize("kwargs", [dict(clan_count=1), dict(elephants_per_clan=2), dict(alpha=2),
-    dict(beta=float('nan')), dict(separation_count_per_clan=20), dict(preserve_global_best=False),
-    dict(iterations=0), dict(max_evaluations=1)])
+    dict(beta=float('nan')), dict(separation_count_per_clan=20), dict(preserve_global_best=1),
+    dict(preserve_global_best="yes"), dict(iterations=0), dict(max_evaluations=1),
+    dict(variant='unknown'), dict(variant=123), dict(lower_bound=1.0, upper_bound=1.0),
+    dict(lower_bound=2.0, upper_bound=1.0), dict(lower_bound=float('nan')), dict(upper_bound=True)])
 def test_eho_schema_validation(kwargs):
     with pytest.raises(ValueError):
         EHOConfig(**kwargs)
 
 
 def test_rng_and_eho_defaults():
-    assert EHOConfig().population_size == 80
+    default_eho = EHOConfig()
+    assert default_eho.population_size == 80
+    assert default_eho.variant == "random_key"
+    assert default_eho.alpha == 0.5
+    assert default_eho.beta == 0.1
+    assert default_eho.lower_bound == -5.12
+    assert default_eho.upper_bound == 5.12
+    assert default_eho.preserve_global_best is False
+    assert EHOConfig(preserve_global_best=True).preserve_global_best is True
     assert random_permutation(6, Random(9)) == random_permutation(6, Random(9))
     with pytest.raises(ValueError):
         random_permutation(2, Random(1))
