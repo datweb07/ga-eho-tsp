@@ -320,7 +320,7 @@ class Application:
         self.form = ConfigForm(self.param_card)
         self.form.pack(fill="both", expand=True)
 
-        self.eho_form = EHOConfigForm(self.param_card)
+        self.eho_form = EHOConfigForm(self.param_card, on_change=self._eho_variant_changed)
         self.eho_form.pack(fill="both", expand=True)
         self.eho_form.pack_forget()
 
@@ -621,6 +621,15 @@ class Application:
     def _algorithm(self) -> str:
         return self.algorithm_keys[self.algorithm_box.current()]
 
+    def _eho_variant_label(self) -> str:
+        if self.eho_form.variant_key() == "discrete":
+            return "D-EHO rời rạc · guided-swap + Hamming medoid"
+        return "EHO Random-Key · Eq. 12.1–12.4 (argsort)"
+
+    def _eho_variant_changed(self) -> None:
+        if self._algorithm() == "eho":
+            self.variant.set(self._eho_variant_label())
+
     def _algorithm_changed(self) -> None:
         algo = self._algorithm()
         is_eho = algo == "eho"
@@ -632,7 +641,7 @@ class Application:
         if is_eho:
             self.form.pack_forget()
             self.eho_form.pack(fill="both", expand=True)
-            self.variant.set("EHO baseline · clan-best attraction + separation")
+            self.variant.set(self._eho_variant_label())
         else:
             self.eho_form.pack_forget()
             self.form.pack(fill="both", expand=True)
@@ -742,6 +751,7 @@ class Application:
         self.preset_var.set("Mặc định")
         if self._algorithm() == "eho":
             self.eho_form.set_config(EHOConfig())
+            self._eho_variant_changed()
         else:
             self.apply_preset()
 
@@ -764,7 +774,7 @@ class Application:
         self.live_history = []
         self.started = perf_counter()
 
-        run_label = "EHO baseline" if algorithm == "eho" else self.variant.get()
+        run_label = self._eho_variant_label() if algorithm == "eho" else self.variant.get()
         self._set_status_badge(f"Đang chạy · {run_label}", COLORS.warning, "⏳")
 
         self.progress.configure(value=0)

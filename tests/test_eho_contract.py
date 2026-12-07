@@ -119,17 +119,19 @@ def test_clan_medoid_matches_manual_calculation_and_tie_break():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("variant", ["random_key", "discrete"])
 @pytest.mark.parametrize("filename", ALL_DATASETS)
-def test_eho_route_validity_and_objective_consistency_all_datasets(filename):
+def test_eho_route_validity_and_objective_consistency_all_datasets(filename, variant):
     problem = load_matrix(DATA_DIR / filename)
     config = EHOConfig(
         clan_count=2,
         elephants_per_clan=6,
         iterations=5,
         max_iterations=5,
-        alpha=0.7,
-        beta=0.3,
+        alpha=0.5,
+        beta=0.1,
         separation_count_per_clan=1,
+        variant=variant,
         seed=42,
     )
     result = solve(problem, config)
@@ -140,6 +142,7 @@ def test_eho_route_validity_and_objective_consistency_all_datasets(filename):
     assert result.is_valid is True
     assert result.stopping_reason == "MAX_ITERATIONS"
     assert result.iterations_completed == 5
+    assert result.metadata["eho_variant"] == variant
 
     # Route validity: độ dài n, bắt đầu từ 0, hoán vị 0..n-1
     validate_route(result.best_route, problem.dimension)
@@ -153,10 +156,21 @@ def test_eho_route_validity_and_objective_consistency_all_datasets(filename):
     assert result.history[-1].best_so_far == pytest.approx(recomputed)
 
 
-def test_eho_shared_contract_protocol_serialization_and_no_gui_imports():
+@pytest.mark.parametrize("variant,expected_center", [
+    ("random_key", "arithmetic_mean"),
+    ("discrete", "hamming_medoid"),
+])
+def test_eho_shared_contract_protocol_serialization_and_no_gui_imports(variant, expected_center):
     solver: Solver[EHOConfig] = solve
     problem = TSPProblem("triangle", ((0, 1, 2), (1, 0, 3), (2, 3, 0)))
-    config = EHOConfig(clan_count=2, elephants_per_clan=4, iterations=2, max_iterations=2, seed=7)
+    config = EHOConfig(
+        clan_count=2,
+        elephants_per_clan=4,
+        iterations=2,
+        max_iterations=2,
+        variant=variant,
+        seed=7,
+    )
     result = solver(problem, config)
 
     expected_fields = {
@@ -179,7 +193,8 @@ def test_eho_shared_contract_protocol_serialization_and_no_gui_imports():
     assert record["algorithm"] == "eho"
     assert record["best_route"][0] == 0 and len(record["best_route"]) == 3
     assert record["best_distance"] == pytest.approx(6.0)
-    assert result.metadata["clan_center"] == "hamming_medoid"
+    assert result.metadata["eho_variant"] == variant
+    assert result.metadata["clan_center"] == expected_center
     assert result.metadata["initialization_atomic"] is True
     assert result.metadata["partial_iteration"] is False
     assert "tkinter" not in sys.modules and "matplotlib.pyplot" not in sys.modules
@@ -198,7 +213,8 @@ def test_solve_rejects_invalid_problem_or_config():
 # ---------------------------------------------------------------------------
 
 
-def test_evaluation_counting_matches_actual_route_length_calls(monkeypatch):
+@pytest.mark.parametrize("variant", ["random_key", "discrete"])
+def test_evaluation_counting_matches_actual_route_length_calls(monkeypatch, variant):
     problem = load_matrix(DATA_DIR / "15Cities-1194.txt")
     call_count = 0
     original_route_length = TSPProblem.route_length
@@ -216,6 +232,7 @@ def test_evaluation_counting_matches_actual_route_length_calls(monkeypatch):
         iterations=4,
         max_iterations=4,
         separation_count_per_clan=1,
+        variant=variant,
         seed=11,
     )
     result = solve(problem, config)
@@ -258,6 +275,7 @@ def test_solver_delegates_to_public_eho_operators(monkeypatch):
         iterations=3,
         max_iterations=3,
         separation_count_per_clan=1,
+        variant="discrete",
         seed=5,
     )
     solve(problem, config)
@@ -268,12 +286,61 @@ def test_solver_delegates_to_public_eho_operators(monkeypatch):
     assert counts["move"] == 3 * 2 * 3
 
 
+def test_solver_random_key_delegates_to_continuous_operators(monkeypatch):
+    problem = load_matrix(DATA_DIR / "06Cities-1248.txt")
+    counts = {"move": 0, "matriarch": 0, "separate": 0, "decode": 0}
+
+    orig_move = eho_solver_module.update_elephant_continuous
+    orig_matriarch = eho_solver_module.update_matriarch_continuous
+    orig_separate = eho_solver_module.separate_position_continuous
+    orig_decode = eho_solver_module.decode_random_key
+
+    def spy_move(*args, **kwargs):
+        counts["move"] += 1
+        return orig_move(*args, **kwargs)
+
+    def spy_matriarch(*args, **kwargs):
+        counts["matriarch"] += 1
+        return orig_matriarch(*args, **kwargs)
+
+    def spy_separate(*args, **kwargs):
+        counts["separate"] += 1
+        return orig_separate(*args, **kwargs)
+
+    def spy_decode(*args, **kwargs):
+        counts["decode"] += 1
+        return orig_decode(*args, **kwargs)
+
+    monkeypatch.setattr(eho_solver_module, "update_elephant_continuous", spy_move)
+    monkeypatch.setattr(eho_solver_module, "update_matriarch_continuous", spy_matriarch)
+    monkeypatch.setattr(eho_solver_module, "separate_position_continuous", spy_separate)
+    monkeypatch.setattr(eho_solver_module, "decode_random_key", spy_decode)
+
+    config = EHOConfig(
+        clan_count=2,
+        elephants_per_clan=5,
+        iterations=3,
+        max_iterations=3,
+        separation_count_per_clan=1,
+        variant="random_key",
+        seed=5,
+    )
+    solve(problem, config)
+
+    # 3 iterations x 2 clans: mỗi clan có 1 matriarch, 1 separation, 3 common; decode = init 10 + 3*10 = 40
+    assert counts["matriarch"] == 3 * 2
+    assert counts["separate"] == 3 * 2
+    assert counts["move"] == 3 * 2 * 3
+    assert counts["decode"] == 40
+
+
 # ---------------------------------------------------------------------------
 # 4. Budget compliance, iteration caps & Stop conditions
 # ---------------------------------------------------------------------------
 
 
-def test_budget_compliance_max_evaluations_50_on_15_cities(monkeypatch):
+@pytest.mark.parametrize("variant", ["random_key", "discrete"])
+def test_budget_compliance_max_evaluations_50_on_15_cities(monkeypatch, variant):
     problem = load_matrix(DATA_DIR / "15Cities-1194.txt")
     call_count = 0
     original_route_length = TSPProblem.route_length
@@ -292,6 +359,7 @@ def test_budget_compliance_max_evaluations_50_on_15_cities(monkeypatch):
         iterations=20,
         max_iterations=20,
         max_evaluations=50,
+        variant=variant,
         seed=42,
     )
     result = solve(problem, config)
@@ -463,24 +531,63 @@ def test_preserve_global_best_helper_and_end_to_end():
     assert updated[0].members[1] == archive_route
     assert updated[0].costs[1] == archive_cost
 
-    # Kiểm thử end-to-end với beta=1.0 (matriarch bị kéo mạnh về medoid) và separation lớn:
-    # best_so_far vẫn phải được bảo toàn, không bao giờ tăng.
+    # Kiểm thử end-to-end cho cả hai chế độ preserve_global_best=False (thuần sách) và True (elitism):
+    # best_so_far luôn phải đơn điệu không tăng.
     problem = load_matrix(DATA_DIR / "15Cities-1194.txt")
-    config = EHOConfig(
-        clan_count=2,
-        elephants_per_clan=6,
-        iterations=12,
-        max_iterations=12,
-        alpha=0.2,
-        beta=1.0,
-        separation_count_per_clan=4,
-        preserve_global_best=True,
-        seed=77,
+    for variant in ("random_key", "discrete"):
+        for preserve in (False, True):
+            config = EHOConfig(
+                clan_count=2,
+                elephants_per_clan=6,
+                iterations=12,
+                max_iterations=12,
+                alpha=0.2,
+                beta=1.0,
+                separation_count_per_clan=4,
+                preserve_global_best=preserve,
+                variant=variant,
+                seed=77,
+            )
+            result = solve(problem, config)
+            best_values = [stat.best_so_far for stat in result.history]
+            assert best_values == sorted(best_values, reverse=True)
+            assert result.best_distance == pytest.approx(problem.route_length(result.best_route))
+
+
+def test_random_key_default_does_not_inject_into_population(monkeypatch):
+    """Mặc định preserve_global_best=False lưu pbest ở biến riêng, không chèn lại vào clan 0."""
+    called = 0
+    original = eho_solver_module._preserve_continuous_global_best
+
+    def spy(*args, **kwargs):
+        nonlocal called
+        called += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(eho_solver_module, "_preserve_continuous_global_best", spy)
+
+    problem = load_matrix(DATA_DIR / "15Cities-1194.txt")
+    res_pure = solve(
+        problem,
+        EHOConfig(clan_count=2, elephants_per_clan=6, iterations=10, max_iterations=10, seed=42),
     )
-    result = solve(problem, config)
-    best_values = [stat.best_so_far for stat in result.history]
-    assert best_values == sorted(best_values, reverse=True)
-    assert result.best_distance == pytest.approx(problem.route_length(result.best_route))
+    assert called == 0
+    assert res_pure.metadata["preserve_global_best"] is False
+    assert res_pure.best_distance == pytest.approx(problem.route_length(res_pure.best_route))
+
+    res_elitism = solve(
+        problem,
+        EHOConfig(
+            clan_count=2,
+            elephants_per_clan=6,
+            iterations=10,
+            max_iterations=10,
+            preserve_global_best=True,
+            seed=42,
+        ),
+    )
+    assert called > 0
+    assert res_elitism.metadata["preserve_global_best"] is True
 
 
 # ---------------------------------------------------------------------------
